@@ -10,6 +10,8 @@ export const MAX_DREAM_CHARS = 20000;
 export const MAX_REPORT_CHARS = 60000; // 붙여 넣는 수사 보고서
 export const PATTERN_LIMIT = 40; // 종합 분석에 보내는 최근 꿈 수
 export const MAX_MEMO_CHARS = 10000; // 꿈마다 적는 나의 메모
+export const MAX_NOTE_CHARS = 4000; // 요즘의 일 (받은 꿈 의뢰는 그 즈음 일·요즘 삶·떠오르는 것을 함께 담음)
+export const MAX_REQUESTS = 200; // 한 번에 불러오는 꿈 의뢰 수
 export const EXPORT_APP = 'dreamingU';
 
 export class RequestError extends Error {
@@ -68,7 +70,7 @@ function cleanImportedDream(d) {
   return {
     id: d.id,
     text: str(d.text, MAX_DREAM_CHARS),
-    note: str(d.note, 2000),
+    note: str(d.note, MAX_NOTE_CHARS),
     moods: Array.isArray(d.moods) ? d.moods.map(String).slice(0, 10) : [],
     dreamAtLocal: str(d.dreamAtLocal, 16) || when.toISOString().slice(0, 16),
     tzOffset: Number.isFinite(Number(d.tzOffset)) ? Number(d.tzOffset) : 9,
@@ -82,6 +84,65 @@ function cleanImportedDream(d) {
     ...(d.analyzedAt ? { analyzedAt: str(d.analyzedAt, 40) } : {}),
     ...(d.analyzedVia ? { analyzedVia: str(d.analyzedVia, 10) } : {}),
     ...(d.memoAt ? { memo: str(d.memo, MAX_MEMO_CHARS), memoAt: str(d.memoAt, 40) } : {}),
+    ...(d.client ? { client: cleanClient(d.client) } : {}),
+  };
+}
+
+// 받은 꿈 의뢰의 의뢰인 정보 (시청자가 구글 폼으로 보낸 꿈)
+function cleanClient(c) {
+  return {
+    responseId: str(c?.responseId, 200),
+    gender: str(c?.gender, 20),
+    age: str(c?.age, 20),
+    email: str(c?.email, 200),
+    consent: Boolean(c?.consent),
+    receivedAt: str(c?.receivedAt, 40),
+  };
+}
+
+// 구글 폼 답 하나 → 꿈 (질문 제목의 낱말로 찾아서, 폼 문구를 조금 고쳐도 됨)
+const REQUEST_FIELDS = [
+  ['gender', /성별/], ['age', /연령|나이/], ['title', /제목/], ['date', /언제/],
+  ['text', /꿈 내용|꿈 이야기|꿈을 자세히/], ['feeling', /느낌|기분/], ['around', /전후|그 즈음|무렵/],
+  ['life', /요즘/], ['assoc', /떠오르는|연상/], ['email', /이메일|연락/], ['consent', /동의/],
+];
+export function requestToDream(item, { place, now = new Date() } = {}) {
+  const f = {};
+  for (const { q, a } of Array.isArray(item?.answers) ? item.answers : []) {
+    const hit = REQUEST_FIELDS.find(([key, re]) => !(key in f) && re.test(String(q || '')));
+    if (hit) f[hit[0]] = String(a ?? '').trim();
+  }
+  const responseId = String(item?.id || '');
+  if (!responseId || !f.text) return null;
+  const received = new Date(item.at);
+  const receivedAt = Number.isNaN(received.getTime()) ? now : received;
+  // 꿈꾼 날짜: 폼에 적은 날(시간 모름 → 새벽 6시), 없으면 보낸 날
+  const kst = new Date(receivedAt.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(f.date || '') ? f.date : kst;
+  const dreamAtLocal = `${date}T06:00`;
+  const when = localToDate(dreamAtLocal, 9);
+  if (!when) return null;
+  const text = f.feeling ? `${f.text}\n\n[꿈속과 깨어난 뒤의 느낌]\n${f.feeling}` : f.text;
+  const note = [
+    f.around && `[꿈꾸기 전후에 있었던 일]\n${f.around}`,
+    f.life && `[요즘의 삶]\n${f.life}`,
+    f.assoc && `[꿈에서 실제로 떠오르는 사람·장소·물건]\n${f.assoc}`,
+  ].filter(Boolean).join('\n\n');
+  return {
+    id: `req-${responseId.replace(/[^\w-]/g, '').slice(-56)}`,
+    text: str(text, MAX_DREAM_CHARS),
+    note: str(note, MAX_NOTE_CHARS),
+    moods: [],
+    dreamAtLocal,
+    tzOffset: 9,
+    dreamAt: when.toISOString(),
+    recordedAt: receivedAt.toISOString(),
+    chart: computeChart(when, place),
+    title: str(f.title, 30),
+    keywords: [],
+    analysis: '',
+    skyAnalysis: '',
+    client: cleanClient({ responseId, gender: f.gender, age: f.age, email: f.email, consent: Boolean(f.consent), receivedAt: receivedAt.toISOString() }),
   };
 }
 
@@ -126,9 +187,13 @@ export async function createApp({ store, ask = askClaude, envKey = '', build, mo
     Object.assign(dream, { analysis: psych, skyAnalysis: sky, title: title || dream.title, keywords: keywords.length ? keywords : dream.keywords, analyzedAt: new Date().toISOString(), analyzedVia: via });
     await store.saveDreams(dreams);
   };
+  // 내 꿈만 (받은 꿈 의뢰는 남의 꿈이라 종합 분석·통계·참고 꿈에 넣지 않음)
+  const ownDreams = () => dreams.filter((d) => !d.client);
+  const contextFor = (dream) => (dream.client ? [] : ownDreams());
   const needTwoDreams = () => {
-    if (dreams.length < 2) throw new RequestError('꿈이 2개 이상 모이면 종합 분석을 할 수 있어요.');
-    return dreams.slice(0, PATTERN_LIMIT).reverse();
+    const own = ownDreams();
+    if (own.length < 2) throw new RequestError('꿈이 2개 이상 모이면 종합 분석을 할 수 있어요.');
+    return own.slice(0, PATTERN_LIMIT).reverse();
   };
   const savePattern = async (text, count, via) => {
     settings = { ...settings, lastPattern: { text: text.trim(), at: new Date().toISOString(), count, via } };
@@ -187,7 +252,7 @@ export async function createApp({ store, ask = askClaude, envKey = '', build, mo
       const dream = {
         id: globalThis.crypto.randomUUID(),
         text,
-        note: String(body.note || '').trim().slice(0, 2000),
+        note: String(body.note || '').trim().slice(0, MAX_NOTE_CHARS),
         moods: Array.isArray(body.moods) ? body.moods.map(String).slice(0, 10) : [],
         dreamAtLocal: String(body.dreamAtLocal).slice(0, 16),
         tzOffset,
@@ -209,7 +274,8 @@ export async function createApp({ store, ask = askClaude, envKey = '', build, mo
 
     // claude.ai 에 붙여 넣을 글 (API 키 없어도 됨)
     if (m && method === 'GET' && m[2] === '/prompt') {
-      return { json: { text: buildPastePrompt(findDream(m[1]), dreams) } };
+      const dream = findDream(m[1]);
+      return { json: { text: buildPastePrompt(dream, contextFor(dream)) } };
     }
 
     // claude.ai 에서 받은 답을 붙여 넣어 저장
@@ -246,11 +312,11 @@ export async function createApp({ store, ask = askClaude, envKey = '', build, mo
     if (m && method === 'POST' && m[2] === '/analyze') {
       const dream = findDream(m[1]);
       if (!apiKey()) throw noKeyError();
-      return { stream: { system: DETECTIVE_SYSTEM, prompt: buildDreamPrompt(dream, dreams), onDone: (text) => saveReport(dream, text, 'api') } };
+      return { stream: { system: DETECTIVE_SYSTEM, prompt: buildDreamPrompt(dream, contextFor(dream)), onDone: (text) => saveReport(dream, text, 'api') } };
     }
 
     if (method === 'GET' && pathname === '/api/patterns') {
-      return { json: { stats: makeStats(dreams), last: settings.lastPattern || null } };
+      return { json: { stats: makeStats(ownDreams()), last: settings.lastPattern || null } };
     }
 
     if (method === 'POST' && pathname === '/api/patterns') {
@@ -267,8 +333,27 @@ export async function createApp({ store, ask = askClaude, envKey = '', build, mo
     if (method === 'POST' && pathname === '/api/patterns/report') {
       const text = pastedText(body);
       if (text.length < 30) throw new RequestError('Claude 의 답 전체를 복사해서 붙여 넣어 주세요.');
-      await savePattern(text, Math.min(dreams.length, PATTERN_LIMIT), 'paste');
+      await savePattern(text, Math.min(ownDreams().length, PATTERN_LIMIT), 'paste');
       return { json: { last: settings.lastPattern } };
+    }
+
+    // 받은 꿈 의뢰 넣기: 화면이 의뢰함(구글 폼)에서 가져온 답을 넘겨줌. 이미 있거나 지운 의뢰는 건너뜀
+    if (method === 'POST' && pathname === '/api/requests/import') {
+      const items = Array.isArray(body?.items) ? body.items.slice(0, MAX_REQUESTS) : null;
+      if (!items) throw new RequestError('받은 의뢰가 없어요.');
+      const place = settings.place || { name: '서울', lat: 37.5665, lon: 126.978 };
+      const have = new Set(dreams.map((d) => d.id));
+      const deleted = settings.deleted || {};
+      let added = 0;
+      for (const item of items) {
+        const dream = requestToDream(item, { place });
+        if (!dream || have.has(dream.id) || deleted[dream.id]) continue;
+        dreams.push(dream);
+        have.add(dream.id);
+        added++;
+      }
+      if (added) { sortDreams(); await store.saveDreams(dreams); }
+      return { json: { added, total: dreams.filter((d) => d.client).length } };
     }
 
     // 꿈 일기 내보내기 (API 키는 넣지 않음)

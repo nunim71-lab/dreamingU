@@ -80,6 +80,10 @@ function formatLocal(dream) {
 
 export function buildDreamPrompt(dream, recentDreams = []) {
   const parts = [`# 오늘의 꿈 사건\n\n꿈꾼 시각: ${formatLocal(dream)}\n장소: ${dream.chart.place.name || ''} (위도 ${dream.chart.place.lat}, 경도 ${dream.chart.place.lon})`];
+  if (dream.client) {
+    const who = [dream.client.age, dream.client.gender].filter((x) => x && x !== '밝히고 싶지 않음').join(' ');
+    parts.push(`꿈꾼 분: ${who || '밝히지 않음'} (채널 시청자가 보내 온 꿈 의뢰. 꿈꾼 시각은 날짜만 정확하고 시간은 모름)`);
+  }
   if (dream.moods?.length) parts.push(`꿈속 기분: ${dream.moods.join(', ')}`);
   parts.push(`\n## 꿈 내용\n${dream.text}`);
   if (dream.note) parts.push(`\n## 요즘 깨어 있을 때의 상황 (꿈꾼 분이 적은 메모)\n${dream.note}`);
