@@ -70,6 +70,20 @@ test('the detective is told to write plainly and keep the two readings apart', (
   assert.match(DETECTIVE_SYSTEM, /쉬운 말/);
   assert.match(DETECTIVE_SYSTEM, /<분석심리학>[\s\S]*<\/분석심리학>[\s\S]*<천궁도>[\s\S]*<\/천궁도>/);
   assert.match(DETECTIVE_SYSTEM, /별자리 이야기는 여기에 넣지 않습니다/);
+  // 사용자(분석심리학 공부함)의 관점: 꿈은 보상적이고 비판적 — 위로성 결론으로 덮지 않음
+  assert.match(DETECTIVE_SYSTEM, /꿈은 의식에 대한 보상이며 비판이고, 대극의 통합을 목표로 삼습니다/);
+  assert.match(DETECTIVE_SYSTEM, /나는 이 꿈의 뜻을 아직 모른다/);
+  assert.match(DETECTIVE_SYSTEM, /## 🌗 대극과 통합의 방향/);
+  assert.match(DETECTIVE_SYSTEM, /위로성 결론으로 서둘러 덮지 않습니다/);
+  assert.match(DETECTIVE_SYSTEM, /## ⚖️ 의식의 태도와 꿈의 보상·비판/);
+  assert.doesNotMatch(DETECTIVE_SYSTEM, /단정하지 않습니다/);
+  // 융의 꿈 이론에 충실 (사용자 요청): 해몽 사전식 고정 뜻 X, 극 구조, 목적론, 해석은 가설
+  assert.match(DETECTIVE_SYSTEM, /융의 꿈 이론에 충실하게/);
+  assert.match(DETECTIVE_SYSTEM, /해몽 사전처럼 정해진 뜻으로 풀지 않습니다/);
+  assert.match(DETECTIVE_SYSTEM, /장면 제시.*전개.*절정.*결말/);
+  assert.match(DETECTIVE_SYSTEM, /무엇을 위해, 어디를 향해/);
+  assert.match(DETECTIVE_SYSTEM, /해석은 가설입니다/);
+  assert.doesNotMatch(DETECTIVE_SYSTEM, /"- \*\*상징\*\*: 뜻"/);
 });
 
 test('dream prompt includes the dream, moods, chart and recent dreams', () => {
