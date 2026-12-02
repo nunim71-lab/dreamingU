@@ -101,7 +101,7 @@ export async function createServer({ dataDir = path.join(ROOT, 'data'), ask = as
         return;
       }
 
-      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req, url.pathname === '/api/import' ? MAX_IMPORT_BYTES : MAX_BODY_BYTES);
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readJson(req, (url.pathname === '/api/import' || url.pathname === '/api/requests/import') ? MAX_IMPORT_BYTES : MAX_BODY_BYTES);
       const result = await app.handle(req.method, url.pathname, body);
       if (result.stream) return stream(res, result.stream);
       return sendJson(res, 200, result.json);

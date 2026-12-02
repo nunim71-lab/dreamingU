@@ -243,3 +243,57 @@ test('validates input, blocks other websites and deletes dreams', async () => {
     assert.equal((await json(base, '/api/patterns', {})).status, 400);
   });
 });
+
+test('dream requests from the Google Form come in as client dreams, kept apart from my own dreams', async () => {
+  let asked;
+  const ask = async (args) => { asked = args; return '<분석심리학>\n## 🔍 꿈 한눈에 보기\n사막에 물이 흘렀어요. 마음이 목말랐던 것 같아요.\n</분석심리학>\n<천궁도>\n## 🌙 그날 밤의 달\n달.\n</천궁도>\n<제목>사막 워터파크</제목>\n<키워드>사막, 물</키워드>'; };
+  await withServer({ ask }, async (base) => {
+    await json(base, '/api/dreams', DREAM);
+    await json(base, '/api/dreams', { ...DREAM, text: '계단을 내려가는 꿈' });
+    const items = [
+      { id: '2_ABaOnud+/xyz=', at: '2026-12-01T15:30:00.000Z', answers: [
+        { q: '성별', a: '여성' }, { q: '연령대', a: '40대' }, { q: '꿈에 제목을 붙인다면?', a: '사막의 물길' },
+        { q: '언제 꾼 꿈인가요?', a: '2026-11-28' }, { q: '꿈 내용을 자세히 들려주세요', a: '사막 한가운데 워터파크가 있었다.' },
+        { q: '꿈속에서, 그리고 깨어났을 때 어떤 느낌이었나요?', a: '신기하고 외로웠다' },
+        { q: '이 꿈을 꾸기 전후로 어떤 일이 있었나요?', a: '친구와 다퉜다' }, { q: '요즘 당신의 삶은 어떤가요?', a: '이직 준비 중' },
+        { q: '답장을 받을 이메일 (선택)', a: 'a@b.c' }, { q: '각색 사용 동의', a: '동의합니다' },
+      ] },
+      { id: 'no-dream', at: '2026-12-01T15:31:00.000Z', answers: [{ q: '성별', a: '남성' }] },
+    ];
+    const first = await (await json(base, '/api/requests/import', { items })).json();
+    assert.deepEqual(first, { added: 1, total: 1 });
+    // 같은 의뢰는 두 번 들어가지 않음
+    assert.equal((await (await json(base, '/api/requests/import', { items })).json()).added, 0);
+
+    const { dreams } = await (await fetch(base + '/api/dreams')).json();
+    const req = dreams.find((d) => d.client);
+    assert.equal(req.id, 'req-2_ABaOnudxyz');
+    assert.equal(req.dreamAtLocal, '2026-11-28T06:00');
+    assert.equal(req.title, '사막의 물길');
+    assert.match(req.text, /워터파크[\s\S]*외로웠다/);
+    assert.match(req.note, /친구와 다퉜다[\s\S]*이직 준비 중/);
+    assert.deepEqual({ ...req.client, receivedAt: undefined }, { responseId: '2_ABaOnud+/xyz=', gender: '여성', age: '40대', email: 'a@b.c', consent: true, receivedAt: undefined });
+
+    // 의뢰 분석에는 내 꿈을 참고로 넣지 않고, 의뢰인 정보를 넣음
+    const prompt = (await (await fetch(`${base}/api/dreams/${req.id}/prompt`)).json()).text;
+    assert.match(prompt, /꿈꾼 분: 40대 여성/);
+    assert.ok(!prompt.includes('하늘을 나는 꿈') && !prompt.includes('최근에 기록된 다른 꿈'));
+    await json(base, '/api/settings', { apiKey: 'sk-ant-api03-abcdefghijklmnop' });
+    await (await json(base, `/api/dreams/${req.id}/analyze`, {})).text();
+    assert.match(asked.prompt, /이직 준비 중/);
+
+    // 내 꿈 통계·종합 분석에는 섞이지 않음
+    const pat = await (await fetch(base + '/api/patterns')).json();
+    assert.equal(pat.stats.total, 2);
+    const patPrompt = (await (await fetch(base + '/api/patterns/prompt')).json()).text;
+    assert.ok(!patPrompt.includes('워터파크'));
+
+    // 내보내기·가져오기(동기화)에도 의뢰인 정보가 남음
+    const exported = await (await fetch(base + '/api/export')).json();
+    assert.equal(exported.dreams.find((d) => d.client).client.age, '40대');
+
+    // 지운 의뢰는 다시 불러와도 살아나지 않음
+    await fetch(`${base}/api/dreams/${req.id}`, { method: 'DELETE' });
+    assert.equal((await (await json(base, '/api/requests/import', { items })).json()).added, 0);
+  });
+});

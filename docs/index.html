@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="꿈꾸는부엉이">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>꿈꾸는부엉이</title>
-<link rel="icon" href="./icon.png?v=2.4.0">
-<link rel="apple-touch-icon" href="./icon-180.png?v=2.4.0">
+<link rel="icon" href="./icon.png?v=2.5.0">
+<link rel="apple-touch-icon" href="./icon-180.png?v=2.5.0">
 <link rel="manifest" href="./manifest.webmanifest">
 <style>
   :root {
@@ -153,12 +153,22 @@
   footer { text-align: center; color: var(--muted); font-size: 12px; padding: 10px 0 24px; }
   a { color: var(--gold2); }
   ol.steps { padding-left: 20px; margin: 6px 0; font-size: 14px; }
+  .diary-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .diary-head h2 { margin: 0; }
+  .diary-head .chips { margin-left: auto; }
+  .inbox-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: linear-gradient(90deg, #2c2550, #1b2150); border: 1px solid #5a4a8a; border-radius: 14px; padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+  .inbox-bar .btn { margin-left: auto; }
+  .dream.client { border-color: #5a4a8a; }
+  .tag.client { background: #4a3a1a; color: var(--gold2); }
+  .client-box { background: var(--bg); border: 1px solid #5a4a8a; border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; font-size: 14px; }
+  .client-box b { color: var(--gold2); }
+  .note-text { white-space: pre-wrap; font-size: 14px; color: var(--muted); background: var(--bg); border-radius: 12px; padding: 10px 14px; border: 1px dashed var(--line); margin-top: 10px; }
 </style>
 </head>
 <body>
 <div class="app">
   <header>
-    <img src="./icon.png?v=2.4.0" alt="부엉" id="owl" title="부엉을 눌러 보세요">
+    <img src="./icon.png?v=2.5.0" alt="부엉" id="owl" title="부엉을 눌러 보세요">
     <h1>꿈꾸는부엉이 <small id="build"></small> <small id="sync-badge" hidden></small></h1>
     <div class="bubble" id="bubble">어젯밤 꿈, 아직 기억나실 때 들려주세요. 🌙</div>
   </header>
@@ -241,7 +251,18 @@
   <!-- 꿈 일기 -->
   <section id="tab-diary" hidden>
     <div class="card" id="diary-list-card">
-      <h2>📔 꿈 일기 <span class="hint" id="diary-count"></span></h2>
+      <div class="diary-head">
+        <h2>📔 꿈 일기 <span class="hint" id="diary-count"></span></h2>
+        <div class="chips" id="diary-filter" hidden>
+          <button class="chip on" data-view="all">전체</button>
+          <button class="chip" data-view="mine">내 꿈</button>
+          <button class="chip" data-view="client">📮 받은 의뢰</button>
+        </div>
+      </div>
+      <div class="inbox-bar" id="inbox-bar" hidden>
+        <span id="inbox-state">📮 꿈 의뢰함</span>
+        <button class="btn small" id="inbox-check">📥 새 의뢰 불러오기</button>
+      </div>
       <div class="list" id="diary-list"></div>
     </div>
     <div id="diary-detail" hidden></div>
@@ -301,6 +322,19 @@
       </div>
       <div class="msg" id="move-msg"></div>
       <p class="hint" id="backup-hint" hidden>💾 휴대폰 버전의 꿈 일기는 이 휴대폰의 브라우저 안에 있어요. 브라우저의 "인터넷 사용 기록·사이트 데이터 삭제"를 하면 함께 지워질 수 있으니, 가끔 <b>내보내기</b>로 백업해 두세요.</p>
+    </div>
+    <div class="card" id="inbox-card">
+      <h2>📮 꿈 의뢰함 (구글 폼으로 받은 꿈)</h2>
+      <p class="hint">시청자가 구글 폼으로 보낸 꿈 의뢰를 꿈 일기로 불러와요. 불러온 의뢰는 <b>📮 받은 의뢰</b>로 따로 표시되고, 내 꿈의 종합 분석·통계에는 섞이지 않아요. 의뢰함 주소에는 비밀 열쇠가 들어 있으니 다른 사람에게 보여 주지 마세요.</p>
+      <label for="inbox-url">의뢰함 주소</label>
+      <div class="row">
+        <input type="password" id="inbox-url" placeholder="https://script.google.com/macros/s/…/exec?key=…" autocomplete="off" spellcheck="false">
+        <button class="btn small" id="inbox-save">연결</button>
+      </div>
+      <div class="actions" id="inbox-on" hidden>
+        <button class="btn ghost small" id="inbox-off">연결 끊기</button>
+      </div>
+      <div class="msg" id="inbox-msg"></div>
     </div>
     <details class="advanced" id="advanced">
       <summary>🔧 고급 설정 (API 키 · 자동 동기화) — 필요한 분만</summary>
@@ -814,17 +848,29 @@ const fmtDate = (d) => {
 
 async function loadDreams() {
   ({ dreams } = await api('/api/dreams'));
-  $('diary-count').textContent = dreams.length ? `${dreams.length}개` : '';
-  $('diary-list').innerHTML = dreams.length ? dreams.map((d) => {
+  const clients = dreams.filter((d) => d.client).length;
+  $('diary-filter').hidden = !clients;
+  if (!clients) diaryView = 'all';
+  document.querySelectorAll('#diary-filter .chip').forEach((c) => c.classList.toggle('on', c.dataset.view === diaryView));
+  const shown = dreams.filter((d) => diaryView === 'all' || (diaryView === 'client') === Boolean(d.client));
+  $('diary-count').textContent = dreams.length ? (clients ? `${shown.length}개 · 받은 의뢰 ${clients}개` : `${dreams.length}개`) : '';
+  $('diary-list').innerHTML = shown.length ? shown.map((d) => {
     const moon = d.chart.planets.find((p) => p.key === 'moon');
-    return `<button class="dream" data-id="${d.id}">
-      <div class="date">${fmtDate(d)} · ${d.chart.moonPhase.emoji} 달 ${moon.sign.name}${d.memo?.trim() ? ' · 📝 메모' : ''}</div>
+    return `<button class="dream${d.client ? ' client' : ''}" data-id="${d.id}">
+      <div class="date">${d.client ? `📮 ${esc(clientWho(d.client))} · ` : ''}${fmtDate(d)} · ${d.chart.moonPhase.emoji} 달 ${moon.sign.name}${d.memo?.trim() ? ' · 📝 메모' : ''}</div>
       <div class="title">${esc(d.title || (d.analysis ? '이름 없는 사건' : '🕒 아직 수사 전'))}</div>
       <div class="preview">${esc(d.text)}</div>
       <div class="tags">${(d.keywords || []).map((k) => `<span class="tag">${esc(k)}</span>`).join('')}${(d.moods || []).map((k) => `<span class="tag">${esc(k)}</span>`).join('')}</div>
     </button>`;
-  }).join('') : '<p class="hint">아직 기록한 꿈이 없어요. ✍️ 꿈 기록에서 첫 사건을 남겨 주세요.</p>';
+  }).join('') : `<p class="hint">${diaryView === 'client' ? '아직 받은 꿈 의뢰가 없어요.' : '아직 기록한 꿈이 없어요. ✍️ 꿈 기록에서 첫 사건을 남겨 주세요.'}</p>`;
 }
+let diaryView = 'all';
+$('diary-filter').onclick = (e) => {
+  const c = e.target.closest('.chip');
+  if (!c) return;
+  diaryView = c.dataset.view;
+  loadDreams();
+};
 
 $('diary-list').onclick = (e) => {
   const b = e.target.closest('.dream');
@@ -842,9 +888,10 @@ function openDream(id) {
     <div class="grid">
       <div class="card">
         <h2>${esc(d.title ? `「${d.title}」` : '꿈 사건')}</h2>
-        <p class="hint">${fmtDate(d)} · ${esc(d.chart.place.name || '')}</p>
+        ${d.client ? `<div class="client-box">📮 <b>받은 꿈 의뢰</b> · ${esc(clientWho(d.client))}<br>보낸 때: ${esc(fmtTime(d.client.receivedAt))}${d.client.email ? ` · 답장: ${esc(d.client.email)}` : ''}<br>각색 사용 동의: ${d.client.consent ? '✅ 동의함' : '⚠️ 확인 안 됨'}</div>` : ''}
+        <p class="hint">${fmtDate(d)}${d.client ? ' (시간은 모름)' : ''} · ${esc(d.chart.place.name || '')}</p>
         <div class="dream-text">${esc(d.text)}</div>
-        ${d.note ? `<p class="hint" style="margin-top:10px">요즘의 일: ${esc(d.note)}</p>` : ''}
+        ${d.note ? (d.client ? `<div class="note-text">${esc(d.note)}</div>` : `<p class="hint" style="margin-top:10px">요즘의 일: ${esc(d.note)}</p>`) : ''}
         <div class="tags" style="margin-top:10px">${(d.keywords || []).map((k) => `<span class="tag">${esc(k)}</span>`).join('')}${(d.moods || []).map((k) => `<span class="tag">${esc(k)}</span>`).join('')}</div>
         <div class="actions">
           <button class="btn small" id="reanalyze" ${status.hasKey ? '' : 'hidden'}>${d.analysis ? '🔁 다시 분석' : '🔍 부엉에게 맡기기'}</button>
@@ -1274,6 +1321,78 @@ $('sync-off').onclick = () => {
   showMsg($('sync-msg'), '연결을 끊었어요. 다시 연결하려면 저장소·열쇠·비밀번호를 넣어 주세요.', 'ok');
 };
 
+// ---------- 꿈 의뢰함 (구글 폼) ----------
+const INBOX_KEY = 'dreamingU:inbox';
+const clientWho = (c) => [c.age, c.gender].filter((x) => x && x !== '밝히고 싶지 않음').join(' ') || '의뢰인';
+function inboxUrl() { try { return localStorage.getItem(INBOX_KEY) || ''; } catch { return ''; } }
+function cleanInboxUrl(raw) {
+  const url = String(raw || '').trim();
+  let u;
+  try { u = new URL(url); } catch { throw new Error('의뢰함 주소 전체를 붙여 넣어 주세요.'); }
+  if (u.protocol !== 'https:' || u.hostname !== 'script.google.com' || !u.searchParams.get('key')) {
+    throw new Error('https://script.google.com/… 으로 시작하고 key= 가 들어 있는 의뢰함 주소여야 해요.');
+  }
+  return u.toString();
+}
+function showInboxState() {
+  const on = Boolean(inboxUrl());
+  $('inbox-bar').hidden = !on;
+  $('inbox-on').hidden = !on;
+  $('inbox-url').placeholder = on ? '연결됨 (바꾸려면 새 주소를 붙여 넣기)' : 'https://script.google.com/macros/s/…/exec?key=…';
+}
+async function checkInbox({ quiet = true } = {}) {
+  const url = inboxUrl();
+  if (!url) return null;
+  if (!quiet) $('inbox-state').textContent = '📮 의뢰함을 여는 중…';
+  let data;
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    data = await res.json();
+  } catch {
+    if (!quiet) $('inbox-state').textContent = '📮 의뢰함에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+    return null;
+  }
+  if (!data?.ok) {
+    $('inbox-state').textContent = '📮 의뢰함 열쇠가 맞지 않아요. ⚙️ 설정에서 주소를 다시 넣어 주세요.';
+    return null;
+  }
+  const r = await api('/api/requests/import', { method: 'POST', body: JSON.stringify({ items: data.items || [] }) });
+  $('inbox-state').textContent = r.added ? `📮 새 꿈 의뢰 ${r.added}개가 도착했어요!` : `📮 꿈 의뢰함 · 받은 의뢰 ${r.total}개 (새 의뢰 없음)`;
+  if (r.added) {
+    say(`부엉! 새 꿈 의뢰 ${r.added}개가 도착했어요. 📮`);
+    await loadDreams();
+  }
+  return r;
+}
+$('inbox-check').onclick = async () => {
+  const btn = $('inbox-check');
+  btn.disabled = true;
+  try { await checkInbox({ quiet: false }); } catch (err) { $('inbox-state').textContent = `📮 ${err.message}`; } finally { btn.disabled = false; }
+};
+$('inbox-save').onclick = async () => {
+  let url;
+  try { url = cleanInboxUrl($('inbox-url').value); } catch (err) { showMsg($('inbox-msg'), err.message, 'err'); return; }
+  showMsg($('inbox-msg'), '📮 의뢰함을 확인하는 중…');
+  try {
+    const data = await (await fetch(url, { cache: 'no-store' })).json();
+    if (!data?.ok) throw new Error('열쇠가 맞지 않아요. 주소를 다시 확인해 주세요.');
+  } catch (err) {
+    showMsg($('inbox-msg'), err.message.includes('열쇠') ? err.message : '의뢰함에 연결하지 못했어요. 주소를 확인해 주세요.', 'err');
+    return;
+  }
+  try { localStorage.setItem(INBOX_KEY, url); } catch { /* 저장이 막힌 브라우저 */ }
+  $('inbox-url').value = '';
+  showInboxState();
+  const r = await checkInbox({ quiet: false });
+  showMsg($('inbox-msg'), `연결됐어요! ${r?.added ? `새 의뢰 ${r.added}개를 꿈 일기에 넣었어요.` : '새 의뢰가 오면 앱을 열 때 저절로 불러와요.'} 🦉`, 'ok');
+};
+$('inbox-off').onclick = () => {
+  if (!confirm('이 기기에서 꿈 의뢰함 연결을 끊을까요? 이미 불러온 의뢰는 꿈 일기에 그대로 남아요.')) return;
+  try { localStorage.removeItem(INBOX_KEY); } catch { /* 무시 */ }
+  showInboxState();
+  showMsg($('inbox-msg'), '연결을 끊었어요.', 'ok');
+};
+
 // ---------- 시작 ----------
 // 꿈꾸는부엉이 프로그램(컴퓨터 버전)이 켜져 있으면 그쪽에 저장, 아니면(휴대폰·인터넷 주소) 이 브라우저 안에 저장
 async function isServerMode() {
@@ -1299,6 +1418,8 @@ try {
   updatePreview();
   await loadDreams();
   showSyncState();
+  showInboxState();
+  checkInbox().catch(() => {}); // 열 때 새 의뢰가 있으면 불러오기
   if (!status.hasKey && !syncConfig) say('처음 오셨군요! 꿈을 적고 [📋 글 복사]를 누르면 Claude 구독으로 수사해 드려요. 🦉');
   runSync(); // 열 때 한 번 맞추기
   // 카톡 안이면 먼저 크롬(사파리)으로 옮기게 하고, 사용법 안내는 거기서 보여 줌
